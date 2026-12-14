@@ -4,13 +4,15 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 16 * * *"
+permissions:
+  contents: write
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: douban-sync-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   sync:
     name: Sync
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
         NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
         MOVIE_NOTION_TOKEN: ${{ secrets.MOVIE_NOTION_TOKEN }}
@@ -20,14 +22,17 @@ jobs:
         YEAR: ${{ vars.YEAR }}
         REF: ${{ github.ref }}
         REPOSITORY: ${{ github.repository }}
+        ARTIFACT_BRANCH: heatmap-artifacts
+        NOTIONHUB_ARTIFACT_ROOT: ./OUT_FOLDER
+        NOTIONHUB_ARTIFACT_PATH: OUT_FOLDER
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
-          python-version: 3.9
+          python-version: "3.11"
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -47,10 +52,31 @@ jobs:
         run: |
             heatmap "movie"
       - name: push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add .
-          git commit -m 'add new heatmap' || echo "nothing to commit"
-          git pull --rebase origin main
-          git push || echo "nothing to push"
+          git config --global user.email "action@github.com"
+          git config --global user.name "GitHub Action"
+          ARTIFACT_BRANCH="heatmap-artifacts"
+          WORK_DIR="$(mktemp -d)"
+          REPO_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if git ls-remote --exit-code --heads "$REPO_URL" "$ARTIFACT_BRANCH" >/dev/null 2>&1; then
+            git clone --depth 1 --branch "$ARTIFACT_BRANCH" "$REPO_URL" "$WORK_DIR/repo"
+          else
+            git clone --depth 1 "$REPO_URL" "$WORK_DIR/repo"
+            cd "$WORK_DIR/repo"
+            git checkout --orphan "$ARTIFACT_BRANCH"
+            git rm -rf . >/dev/null 2>&1 || true
+            cd - >/dev/null
+          fi
+
+          mkdir -p "$WORK_DIR/repo/OUT_FOLDER"
+          cp -R OUT_FOLDER/. "$WORK_DIR/repo/OUT_FOLDER/"
+
+          cd "$WORK_DIR/repo"
+          git add OUT_FOLDER
+          if ! git diff --cached --quiet; then
+            git commit -m 'update heatmap artifacts'
+          fi
+          git push origin "HEAD:$ARTIFACT_BRANCH"
