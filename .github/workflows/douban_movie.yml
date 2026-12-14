@@ -2,9 +2,6 @@ name: douban movie sync
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - verify/douban-sync-20261214
   schedule:
     - cron: "0 16 * * *"
 permissions:
